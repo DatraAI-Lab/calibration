@@ -1,0 +1,43 @@
+{
+    "camera_model": "pinhole",
+    "distortion_model": "equidistant",
+    "input_video": "captures/right/preview_take_20261219_153554_IuhqEG/video.mp4",
+    "stream": "mono",
+    "tag_edge_mm": 55.0,
+    "resolution": [
+        1920,
+        1080
+    ],
+    "intrinsics": [
+        594.7093639633025,
+        591.995829662445,
+        933.9091558553572,
+        533.8025104508491
+    ],
+    "distortion_coeffs": [
+        0.1325102504959902,
+        0.09615410876740053,
+        -0.11226086348181524,
+        0.026204451998031262
+    ],
+    "training_poses": 18,
+    "withheld_poses": 5,
+    "training_rms_px": 0.6837365198080221,
+    "withheld_rms_px": 0.37806556448903605,
+    "worst_withheld_pose_rms_px": 0.4303443793869648,
+    "training_corner_counts_by_image_region": [
+        1,
+        86,
+        19,
+        18,
+        53,
+        144,
+        98,
+        40,
+        2,
+        34,
+        28,
+        21
+    ],
+    "capture_note": "Operator reported no intentional camera tilt. Validation used 5 withheld poses from this take."
+}

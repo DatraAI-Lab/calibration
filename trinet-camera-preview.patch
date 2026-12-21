@@ -1,0 +1,350 @@
+--- a/app/src/main/java/ai/datra/trinetcapture/CameraCaptureService.kt
++++ b/app/src/main/java/ai/datra/trinetcapture/CameraCaptureService.kt
+@@ -121,11 +121,11 @@
+     index: Int,
+     val usbName: String,
+     val folder: File,
++    val label: String,
+     private val onStatus: (String) -> Unit,
+     private val onCandidate: (Long) -> Unit,
+     private val onFailure: (Throwable) -> Unit,
+ ) {
+-    val label = "Camera ${index + 1}"
+     private val serviceClass = SERVICES[index]
+     private val connected = CompletableDeferred<Messenger>()
+     private val ready = CompletableDeferred<Long>()
+--- a/app/src/main/java/ai/datra/trinetcapture/CameraRecording.kt
++++ b/app/src/main/java/ai/datra/trinetcapture/CameraRecording.kt
+@@ -97,7 +97,7 @@
+         val usbDevice = checkNotNull(usb.deviceList[usbName]) { "USB camera disconnected." }
+         val camera = TrinetDevice(usbDevice, usb).also { device = it }
+         val stream = camera.open(
+-            SessionConfig(width = 1920, height = 1080, fps = CAPTURE_FPS, fallbackWidth = 1920, fallbackHeight = 1080),
++            captureStreamConfig(),
+         ).also { session = it }
+         val generationCode = camera.getGeneration()
+         val generation = TrinetGeneration.fromCode(generationCode)
+@@ -447,7 +447,6 @@
+ 
+ 
+     private companion object {
+-        const val CAPTURE_FPS = 30
+         const val BUFFER_FRAME_LIMIT = 300
+         const val BUFFER_BYTE_LIMIT = 32L * 1024L * 1024L
+         const val STALL_NS = 6_000_000_000L
+@@ -456,6 +455,11 @@
+     }
+ }
+ 
++private const val CAPTURE_FPS = 30
++
++internal fun captureStreamConfig() =
++    SessionConfig(width = 1920, height = 1080, fps = CAPTURE_FPS, fallbackWidth = 1920, fallbackHeight = 1080)
++
+ private const val GAP_NS = 100_000_000L
+ 
+ private inline fun measureTiming(count: Int, timestampAt: (Int) -> Long): TimestampCheck {
+--- a/app/src/main/java/ai/datra/trinetcapture/CaptureViewModel.kt
++++ b/app/src/main/java/ai/datra/trinetcapture/CaptureViewModel.kt
+@@ -10,7 +10,9 @@
+ import android.util.Log
+ import androidx.lifecycle.AndroidViewModel
+ import com.panoculon.trinet.sdk.device.DeviceDiscovery
++import com.panoculon.trinet.sdk.device.TrinetDevice
+ import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CompletableDeferred
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.Job
+@@ -18,6 +20,7 @@
+ import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.async
+ import kotlinx.coroutines.awaitAll
++import kotlinx.coroutines.awaitCancellation
+ import kotlinx.coroutines.cancel
+ import kotlinx.coroutines.cancelAndJoin
+ import kotlinx.coroutines.channels.Channel
+@@ -26,6 +29,10 @@
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+ import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.collectLatest
++import kotlinx.coroutines.flow.distinctUntilChanged
++import kotlinx.coroutines.flow.first
++import kotlinx.coroutines.flow.map
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.sync.Mutex
+@@ -40,7 +47,7 @@
+ import java.time.format.DateTimeFormatter
+ import java.util.zip.ZipOutputStream
+ 
+-enum class CapturePhase { IDLE, STARTING, RECORDING, SAVING }
++enum class CapturePhase { IDLE, STARTING, ASSIGNING, RECORDING, SAVING }
+ 
+ data class CameraStatus(
+     val id: String,
+@@ -55,6 +62,7 @@
+     val message: String? = null,
+     val takes: List<File> = emptyList(),
+     val exporting: Boolean = false,
++    val preview: CameraPreview? = null,
+ )
+ 
+ class CaptureViewModel(application: Application) : AndroidViewModel(application) {
+@@ -67,6 +75,7 @@
+     val ui: StateFlow<CaptureUi> = mutableUi.asStateFlow()
+     private var activeTake: Take? = null
+     private var startup: Job? = null
++    @Volatile private var previewResult: CompletableDeferred<Map<Int, CameraRole>?>? = null
+ 
+     init {
+         scope.launch {
+@@ -120,6 +129,22 @@
+                         check(allowed) { "USB access was not granted for ${device.deviceName}." }
+                     }
+ 
++                    val roles = assignCameraRoles(attached)
++                    if (roles == null) {
++                        mutableUi.update { it.copy(phase = CapturePhase.IDLE) }
++                        return@withLock
++                    }
++                    check(cameras().map { it.deviceName } == attached.map { it.deviceName }) {
++                        "The connected cameras changed. Open preview again to assign their positions."
++                    }
++                    mutableUi.update { state ->
++                        state.copy(
++                            message = "Opening USB cameras…",
++                            cameras = state.cameras.mapIndexed { index, camera ->
++                                camera.copy(label = roles.getValue(index).label, detail = "Opening camera")
++                            },
++                        )
++                    }
+                     val requestedAt = Instant.now()
+                     val folder = File(root, "session_${SESSION_TIME.format(requestedAt)}")
+                     check(!folder.exists() && folder.mkdirs()) { "Unable to create the recording folder." }
+@@ -127,11 +152,12 @@
+                     take = newTake
+                     val candidates = Channel<Pair<Int, Long>>(Channel.UNLIMITED)
+                     for ((index, device) in attached.withIndex()) {
+-                        val cameraFolder = File(folder, "camera_${index + 1}")
++                        val role = roles.getValue(index)
++                        val cameraFolder = File(folder, role.folderName)
+                         check(cameraFolder.mkdir()) { "Unable to create ${cameraFolder.name}." }
+                         val usbName = device.deviceName
+                         newTake.cameras += CameraWorker(
+-                            context, index, usbName, cameraFolder,
++                            context, index, usbName, cameraFolder, role.label,
+                             onStatus = { detail -> updateCamera(usbName, detail) },
+                             onCandidate = { timestamp -> candidates.trySend(index to timestamp) },
+                             onFailure = { error -> candidates.close(error) },
+@@ -198,6 +224,74 @@
+         }
+     }
+ 
++    private suspend fun assignCameraRoles(devices: List<UsbDevice>): Map<Int, CameraRole>? = coroutineScope {
++        val result = CompletableDeferred<Map<Int, CameraRole>?>()
++        previewResult = result
++        mutableUi.update {
++            it.copy(phase = CapturePhase.ASSIGNING, message = null, preview = CameraPreview(devices.size))
++        }
++        val viewing = launch {
++            mutableUi.map { it.preview?.selectedIndex }.distinctUntilChanged().collectLatest { index ->
++                if (index == null) return@collectLatest
++                try {
++                    TrinetDevice(devices[index], usb).use { device ->
++                        val stream = device.open(captureStreamConfig())
++                        check(stream.start()) { "Could not start the camera preview." }
++                        check(withTimeoutOrNull(START_TIMEOUT_MS) { stream.frames.first() } != null) {
++                            "The camera did not send video for preview."
++                        }
++                        updatePreview(index) { it.copy(stream = stream) }
++                        awaitCancellation()
++                    }
++                } catch (error: CancellationException) {
++                    throw error
++                } catch (error: Exception) {
++                    updatePreview(index) { it.copy(stream = null, error = reason(error)) }
++                }
++            }
++        }
++        try {
++            result.await()
++        } finally {
++            previewResult = null
++            mutableUi.update { it.copy(phase = CapturePhase.STARTING, preview = null) }
++            withContext(NonCancellable) { viewing.cancelAndJoin() }
++        }
++    }
++
++    fun selectPreview(index: Int) {
++        mutableUi.update { state ->
++            val preview = state.preview ?: return@update state
++            if (index !in 0 until preview.cameraCount || index == preview.selectedIndex) return@update state
++            state.copy(preview = preview.copy(selectedIndex = index, stream = null, error = null))
++        }
++    }
++
++    fun setPreviewRole(role: CameraRole) {
++        mutableUi.update { state ->
++            val preview = state.preview ?: return@update state
++            if (preview.stream == null) return@update state
++            val roles = preview.roles.filterValues { it != role } + (preview.selectedIndex to role)
++            state.copy(preview = preview.copy(roles = roles))
++        }
++    }
++
++    fun confirmPreview() {
++        val preview = mutableUi.value.preview ?: return
++        if (preview.roles.size == preview.cameraCount) previewResult?.complete(preview.roles)
++    }
++
++    fun cancelPreview() {
++        previewResult?.complete(null)
++    }
++
++    private fun updatePreview(index: Int, change: (CameraPreview) -> CameraPreview) {
++        mutableUi.update { state ->
++            val preview = state.preview ?: return@update state
++            if (preview.selectedIndex == index) state.copy(preview = change(preview)) else state
++        }
++    }
++
+     private suspend fun awaitStartMatch(
+         candidates: Channel<Pair<Int, Long>>,
+         take: Take,
+--- a/app/src/main/java/ai/datra/trinetcapture/MainActivity.kt
++++ b/app/src/main/java/ai/datra/trinetcapture/MainActivity.kt
+@@ -76,6 +76,11 @@
+                     exportTake = take
+                     createExport.launch("${take.name}.zip")
+                 }
++                ui.preview?.let { preview ->
++                    CameraPreviewDialog(
++                        preview, model::selectPreview, model::setPreviewRole, model::confirmPreview, model::cancelPreview,
++                    )
++                }
+             }
+         }
+     }
+@@ -144,6 +149,7 @@
+                 ) { Text("Stop and save") }
+                 CapturePhase.STARTING, CapturePhase.SAVING ->
+                     LinearProgressIndicator(Modifier.fillMaxWidth())
++                CapturePhase.ASSIGNING -> Unit
+             }
+             ui.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+             if (ui.takes.isNotEmpty()) {
+diff --git a/app/src/main/java/ai/datra/trinetcapture/CameraPreview.kt b/app/src/main/java/ai/datra/trinetcapture/CameraPreview.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/ai/datra/trinetcapture/CameraPreview.kt
+@@ -0,0 +1,108 @@
++package ai.datra.trinetcapture
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.aspectRatio
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.Button
++import androidx.compose.material3.FilterChip
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.key
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.unit.dp
++import com.panoculon.trinet.sdk.session.TrinetSession
++import com.panoculon.trinet.sdk.ui.LivePreview
++
++enum class CameraRole(val label: String, val folderName: String) {
++    LEFT("Left", "left"),
++    RIGHT("Right", "right"),
++    HEAD("Head", "head"),
++}
++
++data class CameraPreview(
++    val cameraCount: Int,
++    val selectedIndex: Int = 0,
++    val roles: Map<Int, CameraRole> = emptyMap(),
++    val stream: TrinetSession? = null,
++    val error: String? = null,
++)
++
++@Composable
++internal fun CameraPreviewDialog(
++    preview: CameraPreview,
++    selectCamera: (Int) -> Unit,
++    setRole: (CameraRole) -> Unit,
++    confirm: () -> Unit,
++    cancel: () -> Unit,
++) {
++    AlertDialog(
++        onDismissRequest = cancel,
++        title = { Text("Assign camera positions") },
++        text = {
++            Column(
++                modifier = Modifier.verticalScroll(rememberScrollState()),
++                verticalArrangement = Arrangement.spacedBy(8.dp),
++            ) {
++                (0 until preview.cameraCount).forEach { index ->
++                    FilterChip(
++                        modifier = Modifier.fillMaxWidth(),
++                        selected = index == preview.selectedIndex,
++                        onClick = { selectCamera(index) },
++                        label = {
++                            val role = preview.roles[index]?.label ?: "Unassigned"
++                            Text("Camera ${index + 1} · $role")
++                        },
++                    )
++                }
++                val stream = preview.stream
++                Box(
++                    Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black),
++                    contentAlignment = Alignment.Center,
++                ) {
++                    if (stream != null) {
++                        key(stream) {
++                            LivePreview(
++                                stream.frames, stream.negotiatedWidth, stream.negotiatedHeight,
++                                modifier = Modifier.fillMaxSize(),
++                            )
++                        }
++                    } else {
++                        Text(
++                            preview.error ?: "Opening live preview…",
++                            modifier = Modifier.padding(8.dp),
++                            color = Color.White,
++                        )
++                    }
++                }
++                Text("Position for Camera ${preview.selectedIndex + 1}", style = MaterialTheme.typography.labelLarge)
++                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                    CameraRole.entries.forEach { role ->
++                        FilterChip(
++                            enabled = stream != null,
++                            selected = preview.roles[preview.selectedIndex] == role,
++                            onClick = { setRole(role) },
++                            label = { Text(role.label) },
++                        )
++                    }
++                }
++            }
++        },
++        confirmButton = {
++            Button(onClick = confirm, enabled = preview.roles.size == preview.cameraCount) { Text("Start recording") }
++        },
++        dismissButton = { TextButton(onClick = cancel) { Text("Cancel") } },
++    )
++}

@@ -1,0 +1,42 @@
+{
+    "camera_model": "pinhole",
+    "distortion_model": "equidistant",
+    "input_video": "captures/left/preview_take_20261219_152959_3fTZ1j/video.mp4",
+    "stream": "mono",
+    "tag_edge_mm": 55.0,
+    "resolution": [
+        1920,
+        1080
+    ],
+    "intrinsics": [
+        586.75194180235076,
+        584.42676614745301,
+        977.65837929261795,
+        520.43857326909256
+    ],
+    "distortion_coeffs": [
+        0.14159224657530523,
+        0.078616884687134847,
+        -0.092369521848747443,
+        0.020153640135840346
+    ],
+    "training_poses": 54,
+    "withheld_poses": 13,
+    "training_rms_px": 0.62314146857334374,
+    "withheld_rms_px": 0.5766238744959874,
+    "worst_withheld_pose_rms_px": 0.96829154869000933,
+    "training_corner_counts_by_image_region": [
+        18,
+        377,
+        231,
+        13,
+        142,
+        749,
+        414,
+        68,
+        5,
+        57,
+        62,
+        4
+    ]
+}

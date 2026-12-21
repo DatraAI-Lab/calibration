@@ -1,0 +1,16 @@
+{
+  "id": "4dd8911a_recording_20261219_151746",
+  "created_at_epoch_ms": 1797673762746,
+  "device": {
+    "vendor_id": 8711,
+    "product_id": 22,
+    "serial": "4dd8911a60f524d7988b6b0f82852717"
+  },
+  "video": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "codec": "h264"
+  },
+  "source": "trinet-tools/record_uvc.py"
+}

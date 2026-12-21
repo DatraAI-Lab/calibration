@@ -1,0 +1,42 @@
+{
+    "camera_model": "pinhole",
+    "distortion_model": "equidistant",
+    "input_video": "captures/head/preview_take_20261219_154128_smHHSA/video.mp4",
+    "stream": "mono",
+    "tag_edge_mm": 55.0,
+    "resolution": [
+        1920,
+        1080
+    ],
+    "intrinsics": [
+        546.24395106312647,
+        544.68190131371239,
+        927.7033592008604,
+        560.58866320279117
+    ],
+    "distortion_coeffs": [
+        0.17169976044769594,
+        0.068047523753360012,
+        -0.063445796377228497,
+        0.0087048969223804933
+    ],
+    "training_poses": 87,
+    "withheld_poses": 22,
+    "training_rms_px": 0.59096857870139441,
+    "withheld_rms_px": 0.56056502231549876,
+    "worst_withheld_pose_rms_px": 1.1129799974820584,
+    "training_corner_counts_by_image_region": [
+        3,
+        216,
+        263,
+        13,
+        73,
+        1037,
+        1261,
+        348,
+        3,
+        391,
+        396,
+        32
+    ]
+}

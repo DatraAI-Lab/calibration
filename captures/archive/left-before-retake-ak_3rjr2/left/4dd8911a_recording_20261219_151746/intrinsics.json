@@ -1,0 +1,42 @@
+{
+    "camera_model": "pinhole",
+    "distortion_model": "equidistant",
+    "input_video": "captures/left/4dd8911a_recording_20261219_151746/video.mp4",
+    "stream": "mono",
+    "tag_edge_mm": 55.0,
+    "resolution": [
+        1920,
+        1080
+    ],
+    "intrinsics": [
+        602.07380983420194,
+        598.98108940120608,
+        959.08171279074861,
+        522.35345158796304
+    ],
+    "distortion_coeffs": [
+        0.1419190038733672,
+        0.045099199099051489,
+        -0.055991296104478623,
+        0.0067074494005456
+    ],
+    "training_poses": 86,
+    "withheld_poses": 22,
+    "training_rms_px": 0.53871005851007314,
+    "withheld_rms_px": 0.62195966144468384,
+    "worst_withheld_pose_rms_px": 1.288636066664951,
+    "training_corner_counts_by_image_region": [
+        0,
+        256,
+        490,
+        28,
+        0,
+        1135,
+        1402,
+        299,
+        0,
+        157,
+        373,
+        28
+    ]
+}
